@@ -11,3 +11,10 @@ venv/
 /app/scraper/__pycache__
 /app/models/__pycache__
 /app/db/__pycache__
+wellfound_cookies.pkl
+wellfound_debug.log
+wellfound_debug.html
+wellfound_jobs_page.html
+wellfound_jobs.json
+wellfound_logged_in.html
+wellfound_session.pkl
