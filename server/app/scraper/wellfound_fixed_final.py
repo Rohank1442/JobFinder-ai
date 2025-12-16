@@ -2,15 +2,23 @@
 Wellfound Scraper - Returns ALL jobs with experience text
 No filtering, just raw data extraction
 """
-
+import hashlib
 import time
 import pickle
 import os
 import re
+import sys
 from typing import List, Dict
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.abspath(os.path.join(current_dir, "../../"))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 import undetected_chromedriver as uc
 from selenium.webdriver.common.by import By
-
+from app.db import models
+from app.db.database import SessionLocal, engine
 
 class WellfoundJobScraper:
     """
@@ -168,7 +176,7 @@ class WellfoundJobScraper:
         print(f"  3. Saw the jobs page before pressing ENTER")
         return False
     
-    def get_job_urls(self, role: str, max_scroll: int = 5) -> List[str]:
+    def get_job_urls(self, role: str, max_scroll: int = 10) -> List[str]:
         """
         Get all job URLs from search page
         """
@@ -188,12 +196,12 @@ class WellfoundJobScraper:
         except:
             print("[STEP 3] Using default job listings (search box not found)")
         
-        # Scroll to load jobs
+        # Scroll MORE to load MORE jobs (increased from 5 to 10)
         print(f"[STEP 3] Scrolling to load more jobs...")
         for i in range(max_scroll):
             self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
             time.sleep(2)
-            if (i + 1) % 2 == 0:
+            if (i + 1) % 3 == 0:
                 print(f"  Scrolled {i + 1}/{max_scroll} times")
         
         # Extract job URLs
@@ -244,90 +252,110 @@ class WellfoundJobScraper:
         
         return job_urls
     
-    def extract_job_details(self, job_url: str) -> Dict:
+    def extract_job_details(self, job_url: str) -> dict:
         """
-        Extract job details - ALL jobs, no filtering
+        Extract job details from a Wellfound job page
+        FIXED: Robust company extraction
         """
         try:
             # Open job page
             self.driver.get(job_url)
             time.sleep(3)
-            
-            # Get page text
-            page_text = self.driver.find_element(By.TAG_NAME, "body").text
-            
-            # === Extract Job Title ===
+
+            body = self.driver.find_element(By.TAG_NAME, "body")
+            page_text = body.text
+
+            # ======================
+            # Job Title
+            # ======================
             title = "Unknown Title"
             try:
-                title_elem = self.driver.find_element(By.CSS_SELECTOR, "h1, h2")
-                title = title_elem.text.strip()
+                title_el = self.driver.find_element(By.CSS_SELECTOR, "h1")
+                title = title_el.text.strip()
             except:
-                # Fallback: from URL
                 title = job_url.split("/")[-1].replace("-", " ").title()
-            
-            # === Extract Company ===
-            company = "Unknown"
+
+            # ======================
+            # Company (FIXED)
+            # ======================
+            company = ""
+
+            # 1️⃣ Try DOM (best case)
             try:
-                company_link = self.driver.find_element(By.CSS_SELECTOR, "a[href*='/company/']")
-                company = company_link.text.strip()
+                company_el = self.driver.find_element(
+                    By.CSS_SELECTOR,
+                    "a[href*='/company'], div[data-testid*='company'], span[data-testid*='company']"
+                )
+                company = company_el.text.strip()
             except:
-                pass
-            
-            # === Extract Location ===
+                company = ""
+
+            # 2️⃣ Fallback → parse from title
+            if not company and " at " in title:
+                company = title.split(" at ", 1)[1].strip()
+
+            # 3️⃣ Final fallback
+            if not company:
+                company = "Unknown"
+
+            # ======================
+            # Location
+            # ======================
             location = "Not specified"
             page_lower = page_text.lower()
-            
+
             location_patterns = [
-                r'remote\s*only', r'remote', r'hybrid', r'onsite',
-                r'india', r'bangalore', r'bengaluru', r'mumbai',
-                r'delhi', r'pune', r'hyderabad', r'san francisco',
-                r'usa', r'uk'
+                "remote only", "remote", "hybrid", "onsite",
+                "india", "bangalore", "bengaluru", "mumbai",
+                "delhi", "pune", "hyderabad", "usa", "uk"
             ]
-            
-            for pattern in location_patterns:
-                match = re.search(pattern, page_lower)
-                if match:
-                    location = match.group(0).capitalize()
+
+            for loc in location_patterns:
+                if loc in page_lower:
+                    location = loc.capitalize()
                     break
-            
-            # === Extract Salary ===
+
+            # ======================
+            # Salary
+            # ======================
             salary = "Not disclosed"
             salary_patterns = [
-                r'₹[\d,]+\s*-\s*₹[\d,]+[LKM]?',
-                r'\$[\d,]+\s*-\s*\$[\d,]+[KM]?',
-                r'[\d,]+L\s*-\s*[\d,]+L',
+                r'₹[\d,]+\s*-\s*₹[\d,]+',
+                r'\$[\d,]+\s*-\s*\$[\d,]+',
+                r'[\d,]+L\s*-\s*[\d,]+L'
             ]
-            
+
             for pattern in salary_patterns:
                 match = re.search(pattern, page_text)
                 if match:
                     salary = match.group(0)
                     break
-            
-            # === Extract Experience (RAW TEXT - NO FILTERING) ===
-            experience_text = self._extract_experience_text(page_text)
-            
-            # Build job data (NO filtering, NO confidence scores)
+
+            # ======================
+            # Experience (RAW)
+            # ======================
+            experience = self._extract_experience_text(page_text)
+
             job_data = {
                 "title": title,
                 "company": company,
                 "location": location,
                 "salary": salary,
-                "experience": experience_text,
+                "experience": experience,
                 "apply_link": job_url,
                 "source": "Wellfound"
             }
-            
+
             print(f"  ✓ {title}")
             print(f"    Company: {company}")
-            print(f"    Experience: {experience_text}")
-            
+            print(f"    Experience: {experience}")
+
             return job_data
-            
+
         except Exception as e:
-            print(f"  ✗ Error: {e}")
+            print(f"  ✗ Error scraping job: {e}")
             return None
-    
+
     def _extract_experience_text(self, page_text: str) -> str:
         """
         Extract experience requirement as raw text
@@ -345,6 +373,9 @@ class WellfoundJobScraper:
             # Simple patterns
             (r'(\d+[-–]\d+\s*years?)', 1),
             (r'(\d+\+\s*years?)', 1),
+            # Intern patterns
+            (r'(intern(?:ship)?)', 1),
+            (r'(trainee)', 1),
             # Keyword-based
             (r'(fresher)', 1),
             (r'(entry\s*level)', 1),
@@ -358,9 +389,15 @@ class WellfoundJobScraper:
             if match:
                 return match.group(group).strip()
         
-        # If no explicit mention, check for keywords
+        # Check for specific keywords
+        if 'internship' in page_lower or 'intern' in page_lower:
+            return "Internship"
+        
         if 'fresher' in page_lower or 'entry level' in page_lower:
             return "Entry level/Fresher"
+        
+        if 'trainee' in page_lower:
+            return "Trainee"
         
         if 'senior' in page_lower or 'experienced' in page_lower:
             return "Experienced role"
@@ -372,7 +409,8 @@ class WellfoundJobScraper:
         self,
         role: str,
         max_jobs: int = 20,
-        force_new_login: bool = False
+        force_new_login: bool = False,
+        include_internships: bool = True
     ) -> List[Dict]:
         """
         Scrape ALL jobs - no filtering
@@ -381,6 +419,7 @@ class WellfoundJobScraper:
             role: Job search query
             max_jobs: Number of jobs to scrape
             force_new_login: Force manual login even if session exists
+            include_internships: Also search for internship roles
         
         Returns:
             List of ALL jobs with experience data
@@ -390,6 +429,7 @@ class WellfoundJobScraper:
         print("="*70)
         print(f"  Role: {role}")
         print(f"  Jobs to Scrape: {max_jobs}")
+        print(f"  Include Internships: {include_internships}")
         print(f"  Mode: Extract ALL jobs (no filtering)")
         print("="*70)
         
@@ -402,8 +442,20 @@ class WellfoundJobScraper:
                 print("[ERROR] Login failed. Cannot proceed.")
                 return []
         
-        # Get job URLs
-        job_urls = self.get_job_urls(role, max_scroll=5)
+        all_jobs = []
+        
+        # Search for main role
+        job_urls = self.get_job_urls(role, max_scroll=10)
+        
+        # Also search for internship variant if enabled
+        if include_internships:
+            print(f"\n[INFO] Also searching for '{role} intern' jobs...")
+            intern_urls = self.get_job_urls(f"{role} intern", max_scroll=5)
+            job_urls.extend(intern_urls)
+            
+            # Remove duplicates
+            job_urls = list(dict.fromkeys(job_urls))
+            print(f"[INFO] Total unique URLs after adding internships: {len(job_urls)}")
         
         if not job_urls:
             print("[ERROR] No job URLs found")
@@ -414,10 +466,8 @@ class WellfoundJobScraper:
         print(f"  📋 EXTRACTING JOB DETAILS")
         print("="*70)
         
-        all_jobs = []
-        
         for i, job_url in enumerate(job_urls[:max_jobs], 1):
-            print(f"\n[{i}/{max_jobs}]")
+            print(f"\n[{i}/{min(len(job_urls), max_jobs)}]")
             
             job_data = self.extract_job_details(job_url)
             
@@ -432,6 +482,17 @@ class WellfoundJobScraper:
         print(f"  ✅ SCRAPING COMPLETE")
         print("="*70)
         print(f"  Total Jobs Extracted: {len(all_jobs)}")
+        
+        # Show breakdown by experience
+        experience_breakdown = {}
+        for job in all_jobs:
+            exp = job['experience']
+            experience_breakdown[exp] = experience_breakdown.get(exp, 0) + 1
+        
+        print(f"\n  📊 Experience Breakdown:")
+        for exp, count in sorted(experience_breakdown.items(), key=lambda x: x[1], reverse=True):
+            print(f"    - {exp}: {count} jobs")
+        
         print("="*70)
         
         return all_jobs
@@ -448,51 +509,69 @@ class WellfoundJobScraper:
 # ============================================================================
 
 def main():
-    """Run scraper"""
+    """Run scraper manually and save to Database"""
     
-    # DELETE OLD SESSION TO FORCE FRESH LOGIN
-    import os
-    if os.path.exists("wellfound_session.pkl"):
-        os.remove("wellfound_session.pkl")
-        print("[INFO] Deleted old session - will require fresh login")
+    # Initialize DB (Create table if it doesn't exist)
+    models.Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
     
-    # Initialize scraper (set headless=True to hide browser)
     scraper = WellfoundJobScraper(headless=False)
     
     try:
-        # Scrape ALL jobs (no filtering)
+        # 1. Scrape the data
+        role_to_search = "software engineer"
         jobs = scraper.scrape_all_jobs(
-            role="software engineer intern",
-            max_jobs=30,  # Scrape 15 jobs
-            force_new_login=True  # Force fresh login
+            role=role_to_search,
+            max_jobs=15,
+            force_new_login=True 
         )
         
-        # Save to JSON
-        import json
-        with open("wellfound_all_jobs.json", "w", encoding="utf-8") as f:
-            json.dump(jobs, f, indent=2, ensure_ascii=False)
-        
-        print(f"\n✓ Saved {len(jobs)} jobs to wellfound_all_jobs.json")
-        
-        # Display results
-        if jobs:
-            print("\n" + "="*70)
-            print("  📊 ALL JOBS SCRAPED")
-            print("="*70)
+        # 2. Store in Database
+        new_jobs_count = 0
+        for job_data in jobs:
+            # Create a unique hash to prevent duplicate entries
+            unique_str = f"{job_data['title']}{job_data['company']}{job_data['apply_link']}"
+            job_hash = hashlib.sha256(unique_str.encode()).hexdigest()
             
-            for i, job in enumerate(jobs, 1):
-                print(f"\n{i}. {job['title']}")
-                print(f"   Company: {job['company']}")
-                print(f"   Location: {job['location']}")
-                print(f"   Experience: {job['experience']}")
-                print(f"   Salary: {job['salary']}")
-                print(f"   Link: {job['apply_link']}")
-        else:
-            print("\n[INFO] No jobs found")
-    
+            # Check if it already exists in DB
+            exists = db.query(models.Job).filter(models.Job.unique_hash == job_hash).first()
+            
+            if not exists:
+                new_job = models.Job(
+                    title=job_data["title"],
+                    company=job_data["company"],
+                    location=job_data["location"],
+                    experience=job_data["experience"],
+                    salary=job_data["salary"],
+                    apply_link=job_data["apply_link"],
+                    role=role_to_search,
+                    unique_hash=job_hash,
+                    source="Wellfound"
+                )
+                db.add(new_job)
+                new_jobs_count += 1
+        
+        db.commit()
+        print(f"\n[DB] Success! Added {new_jobs_count} new jobs to the database.")
+
+    except Exception as e:
+        print(f"[ERROR] Database save failed: {e}")
+        db.rollback()
     finally:
+        db.close()
         scraper.close()
 
+def wellfound_fixed_final(role: str) -> List[Dict]:
+    """
+    This is the wrapper function the API calls.
+    It initializes the class and runs the search.
+    """
+    scraper = WellfoundJobScraper(headless=True) # Set to False if you want to see it
+    try:
+        # We use max_jobs=10 for speed during testing
+        return scraper.scrape_all_jobs(role=role, max_jobs=10)
+    finally:
+        scraper.close()
 
 if __name__ == "__main__":
     main()

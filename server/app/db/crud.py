@@ -1,14 +1,18 @@
-from .models import Job
 from sqlalchemy.orm import Session
+from . import models
 
-def create_job(db: Session, job: Job):
-    existing = db.query(Job).filter(Job.unique_hash == job.unique_hash).first()
-    if existing:
-        return existing
+def get_jobs_by_role(db: Session, role: str):
+    return db.query(models.Job).filter(models.Job.role == role).all()
+
+
+def get_job_by_hash(db: Session, unique_hash: str):
+    return db.query(models.Job).filter(
+        models.Job.unique_hash == unique_hash
+    ).first()
+
+
+def create_job(db: Session, job: models.Job):
     db.add(job)
     db.commit()
     db.refresh(job)
     return job
-
-def get_jobs_by_role(db: Session, role_query: str):
-    return db.query(Job).filter(Job.title.ilike(f"%{role_query}%")).all()
