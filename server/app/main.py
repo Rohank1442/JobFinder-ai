@@ -10,7 +10,10 @@ app = FastAPI(title="Job Aggregator API")
 # CORS (REQUIRED for Next.js)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # later restrict
+    allow_origins=[
+        "https://job-finder-ai-rngm.vercel.app",
+        "https://preview-deploy-url.vercel.app"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
