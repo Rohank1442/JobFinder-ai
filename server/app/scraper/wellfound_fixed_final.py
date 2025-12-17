@@ -522,7 +522,7 @@ def main():
         role_to_search = "software engineer"
         jobs = scraper.scrape_all_jobs(
             role=role_to_search,
-            max_jobs=15,
+            max_jobs=50,
             force_new_login=True 
         )
         

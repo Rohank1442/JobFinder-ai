@@ -14,9 +14,9 @@ interface Job {
 
 async function getJobs(): Promise<Job[]> {
   // Using the absolute URL for the FastAPI backend
-  const res = await fetch('http://localhost:8000/api/jobs', { 
-    cache: 'no-store' 
-  });
+  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/jobs`, {
+  cache: 'no-store',
+});
 
   if (!res.ok) {
     throw new Error('Failed to fetch jobs from backend');
