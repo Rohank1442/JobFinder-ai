@@ -46,8 +46,8 @@ export default async function JobsPage() {
     <main className="min-h-screen bg-gray-50 p-8">
       <div className="max-w-5xl mx-auto">
         <header className="mb-10">
-          <h1 className="text-4xl font-extrabold text-gray-900">Job Board</h1>
-          <p className="text-gray-500 mt-2">Showing {jobs.length} jobs found via manual scrape.</p>
+          <h1 className="text-4xl font-extrabold text-gray-900">Get wellfound jobs according to your role without going through every job</h1>
+          <p className="text-gray-500 mt-2">Showing {jobs.length} jobs found on wellfound</p>
         </header>
 
         {Object.entries(grouped).length === 0 && (
