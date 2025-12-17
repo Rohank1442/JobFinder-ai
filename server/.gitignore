@@ -20,7 +20,7 @@ wellfound_logged_in.html
 wellfound_session.pkl
 
 # Database
-*.db
+# *.db
 
 # JSON data
 *.json
